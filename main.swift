@@ -110,16 +110,34 @@ func edgeOf(_ r: CGRect, inner: Bool, _ e: Int) -> Edge {
         byId = Dictionary(out.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
+    var lastExactDock: (rect: CGRect, raw: CGRect, orient: String)?
+    /// skutečný obdélník Docku (dock je po stranách zkrácený, ať nešlapou vzduch)
+    var dockRaw: CGRect?
     func refreshDock() {
+        dockRaw = nil
+        refreshDockRaw()
+        // nikdy větší než obrazovka, na které je (odhad umí přestřelit)
+        if let d = dock {
+            if let s = scrs.max(by: { $0.frame.intersection(d).width * $0.frame.intersection(d).height < $1.frame.intersection(d).width * $1.frame.intersection(d).height }) {
+                let c = d.intersection(s.frame)
+                dock = c.isNull || c.width < 10 || c.height < 10 ? nil : c
+                if let r = dockRaw { let rc = r.intersection(s.frame); dockRaw = rc.isNull ? nil : rc }
+            } else { dock = nil }
+        }
+        if let d = dock { if dockRaw == nil || !dockRaw!.intersects(d) { dockRaw = d } } else { dockRaw = nil }
+    }
+    private func refreshDockRaw() {
         CFPreferencesAppSynchronize("com.apple.dock" as CFString)
         refreshScreens()
         let prefs = UserDefaults(suiteName: "com.apple.dock")
+        let orientNow = prefs?.string(forKey: "orientation") ?? "bottom"
         if prefs?.bool(forKey: "autohide") == true || DockAPI.autoHide() == true { dock = nil; return }
         // přesný obdélník Docku od systému (bez Zpřístupnění)
         if let r = DockAPI.rect(), r.width > 10, r.height > 10 {
             let c = CGRect(x: r.minX, y: primaryH - r.minY - r.height, width: r.width, height: r.height)
             if scrs.contains(where: { $0.frame.intersects(c) }) {
                 dockExact = true
+                dockRaw = c
                 if c.width > c.height {
                     // konce radši kratší: ať spadnou o kus dřív, než aby šlapali vzduch
                     let cut = max(22, c.height * 0.7)
@@ -128,8 +146,13 @@ func edgeOf(_ r: CGRect, inner: Bool, _ e: Int) -> Edge {
                     let cut = max(22, c.width * 0.7)
                     dock = CGRect(x: c.minX, y: c.minY + cut, width: c.width, height: max(40, c.height - 2 * cut))
                 }
+                lastExactDock = (dock!, c, orientNow)
                 return
             }
+        }
+        // systém jednou neodpověděl: radši poslední přesný tvar než odhad
+        if let le = lastExactDock, le.orient == orientNow, scrs.contains(where: { $0.frame.intersects(le.rect) }) {
+            dockExact = true; dock = le.rect; dockRaw = le.raw; return
         }
         if AXIsProcessTrusted(), let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
@@ -184,10 +207,11 @@ func edgeOf(_ r: CGRect, inner: Bool, _ e: Int) -> Edge {
         // Finder + aplikace + nedávné + složky + koš, mezery, okraje
         let length = (1 + appTiles + recentSection + others + 1) * tile * 1.04 + seps * tile * 0.5 + tile * 0.8
         switch orient {
-        case "left": dock = CGRect(x: s.frame.minX, y: s.frame.midY - length / 2, width: thick - 4, height: length)
-        case "right": dock = CGRect(x: s.frame.maxX - thick + 4, y: s.frame.midY - length / 2, width: thick - 4, height: length)
+        case "left", "right":
+            let len = min(length, s.visible.height - 40)
+            dock = CGRect(x: orient == "left" ? s.frame.minX : s.frame.maxX - thick + 4, y: s.frame.midY - len / 2, width: thick - 4, height: len)
         default:
-            let w = max(60, length - tile * 1.2)
+            let w = min(max(60, length - tile * 1.2), s.frame.width - 160)
             dock = CGRect(x: s.frame.midX - w / 2, y: s.frame.minY, width: w, height: max(20, thick - 2))
         }
     }
@@ -247,6 +271,11 @@ func edgeOf(_ r: CGRect, inner: Bool, _ e: Int) -> Edge {
         }
         return best
     }
+    /// bod na zemi obrazovky si schovaný pod Dockem (± okraj)
+    func underDock(_ si: Int, _ x: CGFloat, margin: CGFloat = 40) -> Bool {
+        guard let r = dockRaw, si < scrs.count, scrs[si].frame.intersects(r), r.minY < floorY(si) + 30 else { return false }
+        return x > r.minX - margin && x < r.maxX + margin
+    }
     func onScreen(_ p: CGPoint) -> Bool { scrs.contains { $0.frame.insetBy(dx: 0, dy: -3).contains(p) } }
 
     /// horní hrana okna, která není schovaná v menu baru (maximalizovaná okna)
@@ -290,19 +319,20 @@ final class OverlayPanel: NSPanel {
 /// soukromé API Docku (CoreDock): obdélník a schovávání, funguje bez Zpřístupnění
 enum DockAPI {
     private static let h = dlopen(nil, RTLD_NOW)
-    private typealias RectF = @convention(c) (UnsafeMutablePointer<CGRect>) -> Int32
+    // CoreDockGetRect nic nevrací (void) – výsledek poznáme jen podle vyplněného obdélníku
+    private typealias RectF = @convention(c) (UnsafeMutablePointer<CGRect>) -> Void
     private typealias BoolF = @convention(c) () -> Bool
     private static let rectF: RectF? = dlsym(h, "CoreDockGetRect").map { unsafeBitCast($0, to: RectF.self) }
     private static let hideF: BoolF? = dlsym(h, "CoreDockGetAutoHideEnabled").map { unsafeBitCast($0, to: BoolF.self) }
     /// v souřadnicích s počátkem vlevo nahoře (jako CGWindow)
     static func rect() -> CGRect? {
-        guard let f = rectF else { return nil }
+        guard let f = rectF, ProcessInfo.processInfo.environment["ZV_NODOCKAPI"] == nil else { return nil }
         let buf = UnsafeMutablePointer<CGRect>.allocate(capacity: 4)
         defer { buf.deallocate() }
         buf.initialize(repeating: .zero, count: 4)
-        guard f(buf) == 0 else { return nil }
+        f(buf)
         let r = buf[0]
-        return r.width.isFinite && r.height.isFinite ? r : nil
+        return r.width.isFinite && r.height.isFinite && r.width > 0 && r.height > 0 ? r : nil
     }
     static func autoHide() -> Bool? { hideF?() }
 }
@@ -415,7 +445,7 @@ final class ItemView: NSView {
 }
 
 @MainActor final class Item {
-    enum Kind { case honey, note(String), support(String), poop, vomit, tree, worm, mole }
+    enum Kind { case honey, note(String), support(String), poop, vomit, tree, worm, mole, snowball }
     let kind: Kind
     var phys: Phys = .air
     var host: Host = .screen(0)
@@ -481,6 +511,7 @@ final class ItemView: NSView {
         case .tree: if age > 150 || (!fruit && age > 30) { dead = true }
         case .worm: if age > 40 { dead = true }
         case .mole: if age > 26 { dead = true }
+        case .snowball: if age > 6 || phys == .surface { dead = true; return }
         }
         if let c = carrier { pos = c.mouth; phys = .hidden; return }
         switch phys {
@@ -563,6 +594,13 @@ final class ItemView: NSView {
                     for j in 0..<4 { NSRect(x: x0 + sin(ph + CGFloat(j)) * 2, y: y0 + CGFloat(j) * 3 + CGFloat(Int(age * 6) % 3), width: 2, height: 2).fill() }
                 }
             case .vomit: ctx.draw(Critter.vomit(), in: r)
+            case .snowball:
+                let px: CGFloat = 2, c = P(b.midX, 7)
+                for (dx, dy, col) in [(-2, -1, 0), (-1, -2, 0), (0, -2, 0), (1, -2, 0), (2, -1, 0), (2, 0, 0), (2, 1, 0), (1, 2, 0), (0, 2, 0), (-1, 2, 0), (-2, 1, 0), (-2, 0, 0),
+                                      (-1, -1, 2), (0, -1, 2), (1, -1, 2), (-1, 0, 1), (0, 0, 1), (1, 0, 1), (-1, 1, 1), (0, 1, 1), (1, 1, 1)] {
+                    (col == 0 ? NSColor(red: 0.35, green: 0.45, blue: 0.6, alpha: 1) : col == 2 ? NSColor(red: 0.8, green: 0.88, blue: 0.97, alpha: 1) : NSColor.white).setFill()
+                    NSRect(x: c.x + CGFloat(dx) * px - 1, y: c.y + CGFloat(dy) * px - 1, width: px, height: px).fill()
+                }
             default: ctx.draw(Honey.pot, in: CGRect(x: (b.width - 34) / 2, y: 0, width: 34, height: 34))
             }
             return
@@ -589,7 +627,7 @@ final class ItemView: NSView {
     func destroy() { panel.orderOut(nil); view.item = nil }
 
     var spriteSize: CGFloat {
-        switch kind { case .tree: return 56; case .worm: return 34; case .mole: return 40; case .poop: return 30; case .vomit: return 44; default: return 34 }
+        switch kind { case .tree: return 56; case .worm: return 34; case .mole: return 40; case .poop: return 30; case .vomit: return 44; case .snowball: return 16; default: return 34 }
     }
     var animFrame: Int {
         switch kind {
@@ -790,6 +828,7 @@ final class PetView: NSView {
     var badWin: [Int: Double] = [:]
     var stuckS: [(p: CGPoint, t: Double, moving: Bool)] = []
     var landLog: [Double] = []
+    var dockHopUntil: Double = 0
     var lastGrab = -1
     var stuckSampleT: Double = 0
     /// běhá na pár centimetrech tam a zpátky → otočit se a jinudy
@@ -818,7 +857,9 @@ final class PetView: NSView {
         if host == .dock && abs(n.x) > 0.5 { letGo(nil); return true }
         // otočit a na 20 s zakázat směr, odkud se vracel
         markBlock(edge, d, dir)
-        blockMarks = blockMarks.map { ($0.host, $0.edge, $0.d, $0.dir, $0.t + 12) }
+        // prodloužit jen právě přidanou značku (ne všechny staré)
+        let tn = E.now
+        blockMarks = blockMarks.map { $0.t == tn ? ($0.host, $0.edge, $0.d, $0.dir, $0.t + 12) : $0 }
         dir = -dir; lastDirT = E.now; updateFace()
         act = .walk; actT = rnd(4, 7)
         return true
@@ -1062,9 +1103,20 @@ final class PetView: NSView {
         if case .screen = host, edge == 2 { fall(); return }
         if stuckCheck() { return }
         // pod Dockem se zůstat nedá: vyskočit na něj
-        if case .screen = host, edge == 0, prepT <= 0, let dk = W.dock, dk.minY <= pos.y + 2, pos.x > dk.minX + 4, pos.x < dk.maxX - 4,
+        if case .screen = host, edge == 0, prepT <= 0, tunnelStage == 0, let dk = W.dock, let raw = W.dockRaw,
+           raw.minY <= pos.y + 2, pos.y < raw.maxY - 2, pos.x > raw.minX + 2, pos.x < raw.maxX - 2,
+           W.screenIndex(pos) == W.screenIndex(P(raw.midX, raw.midY)),
            !E.homeOn || abs(pos.x - E.home.x) > 45 {
-            launch(P(pos.x, dk.maxY)); return
+            let scr = W.scrs[W.screenIndex(pos)].frame
+            if dk.width > dk.height && dk.maxY < scr.maxY - 60 && E.now > dockHopUntil && pos.x > dk.minX + 4 && pos.x < dk.maxX - 4 {
+                launch(P(pos.x, dk.maxY)); return
+            }
+            // svislý Dock, konec Docku nebo na něj nejde vyskočit: vylézt zpod něj do strany
+            if goal == nil && oneShot == nil {
+                if raw.width > raw.height { walkToward(pos.x < raw.midX ? raw.minX - 30 : raw.maxX + 30) }
+                else { walkToward(raw.midX < scr.midX ? raw.maxX + 30 : raw.minX - 30) }
+                act = .walk
+            }
         }
         if carryStick { if case .build? = goal {} else { carryStick = false } }
         if let c = carrying {
@@ -1073,11 +1125,13 @@ final class PetView: NSView {
         }
         // okno se hýbe: pomalu se veze, při prudkém trhnutí spadne
         if case .window(let id) = host, let w = W.byId[id] {
-            if id != lastHostId { lastHostId = id; lastHostOrigin = w.rect.origin; lastHostT = E.now }
-            else if w.rect.origin != lastHostOrigin {
+            // kotva = levý horní roh (tahání za spodní hranu okna ho nemění)
+            let anchor = P(w.rect.minX, w.rect.maxY)
+            if id != lastHostId { lastHostId = id; lastHostOrigin = anchor; lastHostT = E.now }
+            else if anchor != lastHostOrigin {
                 let dtw = max(1.0 / 60, E.now - lastHostT)
-                let v = (w.rect.origin - lastHostOrigin) * CGFloat(1 / dtw)
-                lastHostOrigin = w.rect.origin; lastHostT = E.now
+                let v = (anchor - lastHostOrigin) * CGFloat(1 / dtw)
+                lastHostOrigin = anchor; lastHostT = E.now
                 if v.len > 1700 && prepT <= 0 && phys == .surface { shakeOff(v); return }
                 if v.len > 500 && emote == nil && chance(0.1) { showEmote(.sweat, 1.2) }
             }
@@ -1214,8 +1268,9 @@ final class PetView: NSView {
             if case .window(let id) = host, edge == 0, let w = W.byId[id], !W.topUsable(w) {
                 edge = se; d = sd; resolve()
                 if goal != nil { badWin[id] = E.now + 90; giveUp(8) }
+                let od = dir
                 setDir(-dir, force: true)
-                act = .walk; actT = rnd(2, 5)
+                if dir != od { act = .walk; actT = rnd(2, 5) } else { act = .idle; actT = rnd(1, 2) }
                 return
             }
             // vrazil do okna, které stojí před tím jeho: vyleze na něj
@@ -1286,7 +1341,7 @@ final class PetView: NSView {
         // po boku okna dolů a tady je opřený žebřík: slézt po něm
         if case .window(let wid) = host, abs(n.x) > 0.5, (oldPos.y - pos.y) > 0 {
             for pr in E.props.values where pr.winId == wid && pr.ready && pr.left == (edge == 3) {
-                if (oldPos.y - pr.top.y) * (pos.y - pr.top.y) <= 0 && (goal != nil || chance(0.6)) {
+                if (oldPos.y - pr.top.y) * (pos.y - pr.top.y) <= 0 && goalWindow != pr.winId && (goal != nil || chance(0.6)) {
                     ev("mount top \(pr.id)")
                     host = .prop(pr.id); edge = 0; d = max(0, pr.len - 3); dir = -1; lastDirT = E.now; climbFor = -1
                     resolve(); updateFace(); cornerT = 0.3
@@ -1301,8 +1356,17 @@ final class PetView: NSView {
     }
 
     func crossToward(_ tsi: Int) {
-        if case .screen(let si) = host, edge == 0 {
+        guard tsi < W.scrs.count else { endGoal(); return }
+        if case .screen(let si) = host, edge == 0, si < W.scrs.count {
             let f = W.scrs[si].frame, tf = W.scrs[tsi].frame
+            // monitory nad sebou: přejít na stejném x (ne k boční hraně a pak na druhý konec)
+            if tf.minX < f.maxX - 60 && tf.maxX > f.minX + 60 && (tf.minY >= f.maxY - 2 || tf.maxY <= f.minY + 2) {
+                let x = clamp(pos.x, max(tf.minX, f.minX) + 30, min(tf.maxX, f.maxX) - 30)
+                if abs(pos.x - x) > 12 { walkToward(x); act = .run; return }
+                host = .screen(tsi); edge = 0; d = x - tf.minX
+                resolve(); dispC = body; updateFace()
+                return
+            }
             let goRight = tf.midX > f.midX
             setDir(goRight ? 1 : -1); act = .run
             if (goRight && pos.x > f.maxX - 30) || (!goRight && pos.x < f.minX + 30) {
@@ -1310,6 +1374,10 @@ final class PetView: NSView {
                 d = goRight ? 20 : tf.width - 20
                 resolve(); dispC = body; updateFace()
             }
+        } else if host == .dock && edge == 0, let dk = W.dock {
+            // z Docku slézt na tu stranu, kam jde (ne na bližší konec)
+            let goRight = W.scrs[tsi].frame.midX > dk.midX
+            walkToward(goRight ? dk.maxX + 50 : dk.minX - 50); act = .run
         } else { descend() }
     }
 
@@ -1321,7 +1389,7 @@ final class PetView: NSView {
             let probe = P(left ? w.rect.minX - 6 : w.rect.maxX + 6, w.rect.maxY - 60)
             return !W.covered(probe, frontOf: w.z) && W.onScreen(probe)
         }
-        guard !sides.isEmpty else { endGoal(); navCD = 8; return }
+        guard !sides.isEmpty else { giveUp(8); return }
         let left = sides.count == 1 ? sides[0] : abs(pos.x - w.rect.minX) < abs(pos.x - w.rect.maxX)
         let sx = left ? w.rect.minX - 2 : w.rect.maxX + 2
         let tsi = W.screenIndex(P(sx, w.rect.maxY - 20))
@@ -1414,6 +1482,9 @@ final class PetView: NSView {
         }
         guard let plan = navPlan else { return }
         guard let w = W.byId[plan.ladder] else { navPlan = nil; return }
+        // okno se mezitím posunulo: naplánovat znovu (jinak by se „přicvakl" o kus dál)
+        let sx = plan.left ? w.rect.minX - 2 : w.rect.maxX + 2
+        if abs(sx - plan.x) > 9 { navPlan = nil; return }
         if abs(pos.x - plan.x) < 9 { grab(w, left: plan.left) } else { walkToward(plan.x); act = .run }
     }
 
@@ -1430,7 +1501,9 @@ final class PetView: NSView {
             }
             if let aw = W.active, W.topUsable(aw), host != .window(aw.id), let x = W.visibleTopX(aw, near: aw.rect.midX) { c += [(.window(aw.id), x), (.window(aw.id), x)] }
             for (i, sc) in W.scrs.enumerated() where host != .screen(i) || chance(0.5) {
-                c.append((.screen(i), rndf(sc.visible.minX + 80, sc.visible.maxX - 80)))
+                var x = rndf(sc.visible.minX + 80, sc.visible.maxX - 80)
+                for _ in 0..<6 where W.underDock(i, x) { x = rndf(sc.visible.minX + 80, sc.visible.maxX - 80) }
+                if !W.underDock(i, x) { c.append((.screen(i), x)) }
             }
             tgt = c.filter { abs($0.x - pos.x) > 200 || $0.host != host }.randomElement()
         }
@@ -1516,7 +1589,9 @@ final class PetView: NSView {
             let h = leanY - fl.1
             guard (plank && h >= 4 && h <= 230) || (h >= 50 && h <= 260) else { continue }
             let e = edgeOf(g.rect, inner: g.inner, 0)
-            let spot = clamp(bx + (chance(0.5) ? 1 : -1) * rndf(140, 340), e.start.x + 30, e.start.x + e.len - 30)
+            var spot = clamp(bx + (chance(0.5) ? 1 : -1) * rndf(140, 340), e.start.x + 30, e.start.x + e.len - 30)
+            if case .screen(let si) = fl.0, W.underDock(si, spot) { spot = clamp(2 * bx - spot, e.start.x + 30, e.start.x + e.len - 30) }
+            if case .screen(let si) = fl.0, W.underDock(si, spot) || W.underDock(si, bx, margin: 0) { continue }
             buildP = BuildPlan(win: t.id, left: left, baseHost: fl.0, base: P(bx, fl.1), leanOffY: leanY - t.rect.minY,
                                kind: PropKind(rawValue: Int.random(in: 0...2)) ?? .branch)
             buildSpot = spot; buildStage = 0
@@ -1549,7 +1624,7 @@ final class PetView: NSView {
 
     func startLeap(_ w: Win, _ to: CGPoint, left: Bool) {
         leap = (pos, to, w.id, left, 0, 0.5)
-        phys = .air; vel = .zero; landMaxY = nil
+        phys = .air; vel = .zero; landMaxY = nil; jumpCD = 2.5
         face = to.x > pos.x
         if chance(0.4) { say(L.r(L.leap), dur: 1.2) }
     }
@@ -1645,7 +1720,11 @@ final class PetView: NSView {
             }
         }
         if host == .dock, let dk = W.dock, chance(0.35) {
-            if edge == 0 {
+            if edge == 0 && dk.height > dk.width {
+                // svislý Dock: přes vnitřní roh na bok a po něm dolů (vnější bok je mimo obrazovku)
+                let scr = W.scrs[W.screenIndex(P(dk.midX, dk.midY))].frame
+                walkToward(dk.midX < scr.midX ? dk.maxX + 20 : dk.minX - 20); act = .walk; actT = rnd(2, 4)
+            } else if edge == 0 {
                 // nahoře na Docku: dojít na kraj a seskočit vedle
                 let nearLeft = pos.x - dk.minX < dk.maxX - pos.x
                 let edgeX = nearLeft ? dk.minX : dk.maxX
@@ -1654,7 +1733,7 @@ final class PetView: NSView {
                     jump(to: P(edgeX + (nearLeft ? -45 : 45), W.floorY(si)))
                 } else { walkToward(edgeX); act = .walk; actT = rnd(3, 6) }
             } else if abs(n.x) > 0.5 { goDown(); act = .walk; actT = rnd(2, 5) }
-            else { act = .walk; actT = rnd(2, 4) }
+            else { letGo(nil) }
             return
         }
         if jumpCD <= 0 && chance(min(0.9, 0.22 * (E.k["jumpMul"] ?? 1))), let hop = nearbyHop() { jump(to: hop); return }
@@ -1663,7 +1742,7 @@ final class PetView: NSView {
             return
         }
         if case .prop = host { act = .walk; actT = rnd(2, 4); setDir(chance(0.85) ? 1 : -1, force: true); return }
-        if !isBaby && chance(min(0.9, 0.35 * (E.k["jumpMul"] ?? 1))), let lp = nearbyWallLeap() { startLeap(lp.0, lp.1, left: lp.2); return }
+        if !isBaby && jumpCD <= 0 && chance(min(0.9, 0.35 * (E.k["jumpMul"] ?? 1))), let lp = nearbyWallLeap() { startLeap(lp.0, lp.1, left: lp.2); return }
         if n.y <= 0.5 {
             // na stěně nebo stropě hlavně leze dál; stěny obrazovky radši dolů, nízko občas seskočí
             if E.now - arrivedAt > 20 && chance(0.04) && heightAboveFloor() < 120 { letGo(nil); return }
@@ -1835,8 +1914,8 @@ final class PetView: NSView {
             }
             if let x = W.visibleTopX(w, near: pos.x) { navigate(.window(id), x); return }
             // okno bez volné horní hrany: nechá lísteček na zemi pod ním
-            let si = W.screenIndex(P(w.rect.midX, max(w.rect.minY, W.scrs[0].frame.minY) + 5))
-            let fx = clamp(w.rect.midX, W.scrs[si].frame.minX + 80, W.scrs[si].frame.maxX - 80)
+            let si = W.screenIndex(P(w.rect.midX, w.rect.midY))
+            let fx = clamp(w.rect.midX, W.scrs[si].visible.minX + 80, W.scrs[si].visible.maxX - 80)
             if navigate(.screen(si), fx) {
                 endGoal(); dropCarried()
                 say(L.r(L.delivered), dur: 2); Life.add(idx, "notes"); Life.addXP(2)
@@ -1939,6 +2018,11 @@ final class PetView: NSView {
 
     /// Navigace: leze, slézá a jen málo skáče. Vrací true, když je na místě.
     @discardableResult func navigate(_ th: Host, _ tx: CGFloat) -> Bool {
+        // cíl na zemi pod vodorovným Dockem → cílem je Dock (jinak skok pod Dock a hned zpátky nahoru dokola)
+        if case .screen(let tsi) = th, let dk = W.dock, dk.width > dk.height, tsi < W.scrs.count,
+           W.scrs[tsi].frame.intersects(dk), tx > dk.minX + 6, tx < dk.maxX - 6, dk.minY < W.floorY(tsi) + 30 {
+            return navigate(.dock, tx)
+        }
         guard let tg = W.geom(th) else { endGoal(); return false }
         let te = edgeOf(tg.rect, inner: tg.inner, 0)
         let x = clamp(tx, te.start.x + 14, te.start.x + te.len - 14)
@@ -1989,6 +2073,11 @@ final class PetView: NSView {
             walkToward(x); act = .run   // k okraji, za rohem slézá a pak se pustí
             return false
         }
+        // vysoký Dock: dojít pod něj, odtud se na něj vyšplhá sám
+        if th == .dock, case .screen = host, edge == 0, let dk = W.dock, dk.width > dk.height {
+            walkToward(clamp(x, dk.minX + 12, dk.maxX - 12)); act = .run
+            return false
+        }
         // cíl je výš: chytit se boku okna
         if case .window(let wid) = th, let w = W.byId[wid], n.y > 0.5, let left = grabSide(w) {
             let sx = left ? w.rect.minX - 2 : w.rect.maxX + 2
@@ -2021,7 +2110,7 @@ final class PetView: NSView {
     }
 
     func fall() {
-        cornerAnim = nil; leap = nil
+        cornerAnim = nil; leap = nil; prepT = 0
         if E.debug && phys == .surface { print("EV", name, "fall", host, "e\(edge)", Int(pos.x), Int(pos.y)); fflush(stdout) }
         phys = .air
         vel = n * 60
@@ -2039,7 +2128,7 @@ final class PetView: NSView {
             if lastGrab >= 0 { badWin[lastGrab] = E.now + 60 }
             if let gw = goalWindow { badWin[gw] = E.now + 60 }
             if goal != nil { endGoal() }
-            navCD = 12; navPlan = nil
+            navCD = 12; navPlan = nil; dockHopUntil = E.now + 30
         }
         host = h; edge = 0
         let e = edgeOf(g.rect, inner: g.inner, 0)
@@ -2246,11 +2335,11 @@ final class PetView: NSView {
     var poopT: Double = ProcessInfo.processInfo.environment["ZV_FAST"] != nil ? 20 : rnd(300, 700)
 
     func poop() {
-        guard onFloor else { return }
+        guard onFloor, W.geom(host) != nil else { return }
         poopT = rnd(360, 800)
         play(.crouch, 1.7); showEmote(.sweat, 1.6)
         E.later(1.4) { [weak self] in
-            guard let s = self, s.phys == .surface, s.onFloor else { return }
+            guard let s = self, s.phys == .surface, s.onFloor, W.geom(s.host) != nil else { return }
             let it = Item(.poop); it.owner = s.idx
             it.place(s.host, s.pos.x + (s.face ? -1 : 1) * s.S * 0.45)
             E.items.append(it)
@@ -2259,7 +2348,7 @@ final class PetView: NSView {
     }
 
     func vomit() {
-        guard phys == .surface, onFloor else { return }
+        guard phys == .surface, onFloor, W.geom(host) != nil else { return }
         play(.sniff, 1.4); showEmote(.sweat, 1.5)
         let f: CGFloat = face ? 1 : -1
         for _ in 0..<10 { particles.append(Particle(p: P(f * S * 0.42, -S * 0.1), v: P(f * rndf(40, 110), rndf(-20, 40)), age: 0, life: 0.6, kind: "vomit")) }
@@ -2367,7 +2456,7 @@ final class PetView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let c = drawC
         let s = S
-        let img = Badger.image(curAnim, Int(animT), blink: blinkT > 0, skin: skin)
+        let img = Badger.image(curAnim, Int(animT), blink: blinkT > 0, skin: skin, hat: Season.winter)
         ctx.saveGState()
         ctx.interpolationQuality = .none
         ctx.translateBy(x: c.x, y: c.y)
@@ -3061,6 +3150,7 @@ final class PropView: NSView {
     }
     func refreshKnobs() { for key in Knobs.keys { k[key] = Knobs.v(key) } }
     let debug = ProcessInfo.processInfo.environment["ZV_DEBUG"] != nil
+    var noteNow = false
 
     func later(_ s: Double, _ f: @escaping () -> Void) { laterQ.append((now + s, f)) }
 
@@ -3205,6 +3295,7 @@ final class PropView: NSView {
             let fs = hideFullscreen && fullscreenActive()
             if fs != autoHidden { autoHidden = fs; setHidden(userHidden || autoHidden) }
         }
+        WinterFX.shared.step(dt)
         if hidden { return }
 
         let onWin = pets.contains { p in if case .window = p.host, p.phys == .surface { return true }; return false }
@@ -3216,10 +3307,16 @@ final class PropView: NSView {
             if let f = W.active?.id, f != frontId { if frontId != -1 { reactToActive() }; frontId = f }
         }
         dockT -= dt
-        if dockT <= 0 { dockT = 20; W.refreshDock() }
+        if dockT <= 0 {
+            dockT = 6
+            let old = W.scrs
+            W.refreshDock()
+            // obrazovky se změnily bez upozornění: přemapovat
+            if old.map(\.id) != W.scrs.map(\.id) || old.map(\.frame) != W.scrs.map(\.frame) { screensMoved(from: old) }
+        }
         idleT -= dt
-        if idleT <= 0 { idleT = 1; refreshKnobs(); trialCheck(); checkIdle(); typingCheck(); lifeTick(); if tick % 60 < 2 { weeklyAsk(); Updates.check() } }
-        if ProcessInfo.processInfo.environment["ZV_DEBUG"] != nil {
+        if idleT <= 0 { idleT = 1; refreshKnobs(); trialCheck(); checkIdle(); typingCheck(); lifeTick(); if lifeSec % 60 == 0 { weeklyAsk(); Updates.check() } }
+        if debug {
             dbgT -= dt
             if dbgT <= 0 { dbgT = 2; debugDump() }
         }
@@ -3273,6 +3370,8 @@ final class PropView: NSView {
             case .chase?: gs = "chase"; case .flee?: gs = "flee"; case .follow?: gs = "follow"; case .home?: gs = "home"; case .deliver?: gs = "deliver"; case .build?: gs = "build"; case nil: gs = "-" }
             print(p.name, p.phys, p.host, "e\(p.edge)", p.act, p.oneShot.map { "\($0)" } ?? "", "goal:\(gs)", Int(p.pos.x), Int(p.pos.y))
         }
+        print("dockapi", DockAPI.rect().map { "\($0)" } ?? "nil", DockAPI.autoHide().map { "\($0)" } ?? "?", W.lastExactDock.map { "\($0.orient)" } ?? "-")
+        print("dock", W.dock.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "-", W.dockExact)
         print("rate", Int(rateHz), "items", items.count, "decals", decals.list.count, "strips", decals.strips.count)
         fflush(stdout)
     }
@@ -3424,10 +3523,11 @@ final class PropView: NSView {
     // MARK: notes, talk, treats
 
     func notesStep(_ dt: Double) {
-        guard notesLevelEff > 0, !userIdle else { return }
+        guard (notesLevelEff > 0 || noteNow), !userIdle else { return }
         nextNote -= dt
         guard nextNote <= 0 else { return }
         nextNote = noteInterval()
+        noteNow = false
         guard items.filter({ $0.isNote }).count < 3, let aw = W.active,
               let p = adults.filter({ $0.free }).randomElement() else { nextNote = 120; return }
         let it = Item(.note(L.r(L.notes)))
@@ -3550,6 +3650,7 @@ final class PropView: NSView {
             }
         }
         W.refreshScreens(); W.refreshWindows(); W.refreshDock()
+        Season.refresh()
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.title = "🦡"
         let menu = NSMenu()
@@ -3598,7 +3699,7 @@ final class PropView: NSView {
         E.winT = 0; E.petScale = Engine.autoScale()
         // Dock a okna se po změně monitorů přeskládají až za chvíli
         for t in [1.0, 3.0, 6.0] {
-            E.later(t) { W.refreshScreens(); W.refreshWindows(); W.refreshDock(); E.screensMoved(from: W.scrs) }
+            E.later(t) { let old = W.scrs; W.refreshScreens(); W.refreshWindows(); W.refreshDock(); E.screensMoved(from: old) }
         }
     }
     @objc func didWake() { E.dockT = min(E.dockT, 1); E.winT = 0; E.later(1.5) { E.screensMoved(from: W.scrs) } }
@@ -3637,6 +3738,9 @@ final class PropView: NSView {
             E.nextSocial = 0
             for p in E.pets where p.phys == .surface { p.goal = nil; p.oneShot = nil; if p.act == .sleep { p.act = .idle } }
             for p in E.pets { p.callOut() }
+        })
+        menu.addItem(MenuItem(WinterFX.shared.snowing ? "Přestat sněžit" : "Ať sněží ❄️") {
+            if WinterFX.shared.snowing { WinterFX.shared.stopSnow() } else { WinterFX.shared.startSnow() }
         })
         let homeItem = NSMenuItem(title: tx("Nora"), action: nil, keyEquivalent: "")
         let hm = NSMenu()
@@ -3696,7 +3800,7 @@ final class PropView: NSView {
                 if locked { Supporter.offer(tx("Lístečky")); return }; E.notesLevel = lvl; UserDefaults.standard.set(lvl, forKey: "notesLevel"); if lvl > 0 { E.nextNote = E.noteInterval() } })
         }
         nm.addItem(.separator())
-        nm.addItem(MenuItem("Donést lísteček teď ✉️") { if E.notesLevel == 0 { E.notesLevel = 1 }; E.nextNote = 0 })
+        nm.addItem(MenuItem("Donést lísteček teď ✉️") { E.noteNow = true; E.nextNote = 0 })
         ni.submenu = nm
         menu.addItem(ni)
         menu.addItem(MenuItem("Schovat všechno", key: "h", on: E.userHidden) { E.userHidden.toggle(); E.setHidden(E.userHidden || E.autoHidden) })
@@ -3746,7 +3850,7 @@ final class PropView: NSView {
         }
         menu.addItem(MenuItem("O aplikaci…") {
             NSApp.activate(ignoringOtherApps: true)
-            let credits = NSAttributedString(string: tx("Dva pixeloví medojedi, kteří lezou po tvých oknech, staví si žebříky a je jim všechno u prdele.\n\nNic neodesílá na internet (kromě jednorázového ověření licenčního klíče). Čte jen polohu oken, ne jejich obsah."),
+            let credits = NSAttributedString(string: tx("Dva pixeloví medojedi, kteří lezou po tvých oknech, staví si žebříky a je jim všechno u prdele.\n\nNic o tobě neodesílá. Jen jednou denně se podívá na GitHub, jestli nevyšla nová verze. Čte jen polohu oken, ne jejich obsah."),
                                              attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor])
             NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         })

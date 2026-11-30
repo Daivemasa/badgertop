@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 APP="${APP_DIR:-$HOME/Applications}/Badgertop.app"
-SRC="main.swift Pixel.swift Lines.swift LinesEN.swift LinesDE.swift LinesES.swift LinesFR.swift Lang.swift UIText.swift Store.swift Settings.swift Life.swift"
+SRC="main.swift Pixel.swift Lines.swift LinesEN.swift LinesDE.swift LinesES.swift LinesFR.swift Lang.swift UIText.swift Store.swift Settings.swift Life.swift Winter.swift"
 TMP="$(mktemp -d)"
 [ -z "$APP_DIR" ] && { pkill -x Badgertop 2>/dev/null || true; pkill -x Zviratka 2>/dev/null || true; }
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

@@ -127,6 +127,7 @@ struct SettingsView: View {
                 GroupBox(label: Text(tx("Vzhled")).bold()) {
                     VStack(alignment: .leading, spacing: 14) {
                         Toggle(tx("Zobrazit noru"), isOn: Binding(get: { E.homeOn }, set: { E.setHomeOn($0); tick += 1 }))
+                        Toggle(tx("Zimní výzdoba v prosinci (čepice, sníh, ohňostroj)"), isOn: Binding(get: { Season.enabled }, set: { Season.setEnabled($0); tick += 1 }))
                         ForEach(E.pets.indices, id: \.self) { i in
                             let p = E.pets[i]
                             VStack(alignment: .leading, spacing: 6) {

@@ -29,6 +29,7 @@ They won't create anything for you, they won't cook your dinner. They'll just be
 - **Care**: honey (⌘B), petting and play keep them healthy; neglected badgers get sick. Keep a daily streak 🔥 and they live longer
 - A **burrow** that grows with their work – sign, flowers, fence, flag, mailbox, lantern, a pyramid of honey pots
 - **Reminder notes** delivered in their mouths, cursor chasing, laser pointer, night mode
+- **Winter mode** every December: Santa hats, snow that piles up on your windows, snowball fights and fireworks at midnight on New Year's Eve (or click *Let it snow* in the menu any time)
 - A big welcome show on first launch, hundreds of lines, 30+ pixel animations, English UI
 
 ## Supporter bonuses ❤️ – any amount, starting at one espresso

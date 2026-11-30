@@ -55,6 +55,9 @@ enum UITexts {
         "Odemkni všechny bonusy ❤️": ["Unlock all the bonuses ❤️", "Alle Boni freischalten ❤️", "Desbloquea todos los extras ❤️", "Débloque tous les bonus ❤️"],
         "Nová verze %@ je venku! 🎉\nKlikni na mě a stáhni si ji.": ["Version %@ is out! 🎉\nClick me to download it.", "Version %@ ist da! 🎉\nKlick mich zum Herunterladen.", "¡Ya está la versión %@! 🎉\nHaz clic para descargarla.", "La version %@ est sortie ! 🎉\nClique-moi pour la télécharger."],
         "Zobrazit noru": ["Show burrow", "Bau anzeigen", "Mostrar madriguera", "Afficher le terrier"],
+        "Ať sněží ❄️": ["Let it snow ❄️", "Lass es schneien ❄️", "Que nieve ❄️", "Qu'il neige ❄️"],
+        "Přestat sněžit": ["Stop the snow", "Schnee stoppen", "Parar la nieve", "Arrêter la neige"],
+        "Zimní výzdoba v prosinci (čepice, sníh, ohňostroj)": ["Winter mode in December (hats, snow, fireworks)", "Winterdeko im Dezember (Mützen, Schnee, Feuerwerk)", "Modo invierno en diciembre (gorros, nieve, fuegos artificiales)", "Mode hiver en décembre (bonnets, neige, feu d'artifice)"],
         "Mládě": ["Cub", "Junges", "Cría", "Petit"],
         "Počet medojedů": ["Number of badgers", "Anzahl Dachse", "Número de tejones", "Nombre de ratels"],
         "Jeden": ["One", "Einer", "Uno", "Un"],
@@ -117,11 +120,11 @@ enum UITexts {
         "Děkujeme! Teď jsme ještě hezčí.": ["Thank you! Now we're even prettier.", "Danke! Jetzt sind wir noch hübscher.", "¡Gracias! Ahora somos aún más guapos.", "Merci ! Maintenant on est encore plus beaux."],
         "Je %d:%02d. Jdi spát!": ["It's %d:%02d. Go to bed!", "Es ist %d:%02d. Ab ins Bett!", "Son las %d:%02d. ¡A dormir!", "Il est %d:%02d. Au lit !"],
         // about
-        "Dva pixeloví medojedi, kteří lezou po tvých oknech, staví si žebříky a je jim všechno u prdele.\n\nNic neodesílá na internet (kromě jednorázového ověření licenčního klíče). Čte jen polohu oken, ne jejich obsah.":
-            ["Two pixel honey badgers that climb your windows, build ladders and don't care about anything.\n\nNothing is sent to the internet (except a one-time license key check). It only reads window positions, not their contents.",
-             "Zwei Pixel-Honigdachse, die auf deinen Fenstern klettern, Leitern bauen und denen alles egal ist.\n\nNichts wird ins Internet gesendet (außer einer einmaligen Lizenzprüfung). Nur Fensterpositionen werden gelesen, nicht deren Inhalt.",
-             "Dos tejones de píxeles que trepan tus ventanas, construyen escaleras y a los que todo les da igual.\n\nNo envía nada a internet (salvo una verificación única de la licencia). Solo lee la posición de las ventanas, no su contenido.",
-             "Deux ratels en pixels qui grimpent sur tes fenêtres, construisent des échelles et se fichent de tout.\n\nRien n'est envoyé sur internet (sauf une vérification unique de la licence). Seule la position des fenêtres est lue, pas leur contenu."],
+        "Dva pixeloví medojedi, kteří lezou po tvých oknech, staví si žebříky a je jim všechno u prdele.\n\nNic o tobě neodesílá. Jen jednou denně se podívá na GitHub, jestli nevyšla nová verze. Čte jen polohu oken, ne jejich obsah.":
+            ["Two pixel honey badgers that climb your windows, build ladders and don't care about anything.\n\nNothing about you is sent anywhere. Once a day it only checks GitHub for a new version. It only reads window positions, not their contents.",
+             "Zwei Pixel-Honigdachse, die auf deinen Fenstern klettern, Leitern bauen und denen alles egal ist.\n\nNichts über dich wird gesendet. Nur einmal am Tag schaut es auf GitHub nach einer neuen Version. Nur Fensterpositionen werden gelesen, nicht deren Inhalt.",
+             "Dos tejones de píxeles que trepan tus ventanas, construyen escaleras y a los que todo les da igual.\n\nNo envía nada sobre ti. Solo una vez al día mira en GitHub si hay una versión nueva. Solo lee la posición de las ventanas, no su contenido.",
+             "Deux ratels en pixels qui grimpent sur tes fenêtres, construisent des échelles et se fichent de tout.\n\nRien sur toi n'est envoyé. Une fois par jour, il vérifie seulement sur GitHub s'il existe une nouvelle version. Seule la position des fenêtres est lue, pas leur contenu."],
         // store / supporter
         "Obchod se připravuje": ["Store coming soon", "Shop kommt bald", "Tienda próximamente", "Boutique bientôt"],
         "Podpora medojedů bude brzy možná. Díky, že o tom uvažuješ! 🦡": ["Supporting the badgers will be possible soon. Thanks for thinking of it! 🦡", "Unterstützen geht bald. Danke, dass du daran denkst! 🦡", "Pronto se podrá apoyar. ¡Gracias por pensarlo! 🦡", "Le soutien sera bientôt possible. Merci d'y penser ! 🦡"],

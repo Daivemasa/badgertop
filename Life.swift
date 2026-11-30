@@ -13,13 +13,21 @@ import Cocoa
     static let rebirthDays = 0.05     // za jak dlouho se narodí nový (~1 h)
 
     // MARK: jeden medojed (slot 0/1)
+    /// čtení z UserDefaults je drahé a volá se mnohokrát za snímek → mezipaměť na 1 s
+    static var memo: [String: (t: Double, v: Double)] = [:]
+    static func cached(_ k: String, _ f: () -> Double) -> Double {
+        let t = CACurrentMediaTime()
+        if let m = memo[k], t - m.t < 1 { return m.v }
+        let v = f(); memo[k] = (t, v); return v
+    }
     static func born(_ i: Int) -> Double {
-        if let b = ud.object(forKey: "born\(i)") as? Double { return b }
-        // stávající i nová instalace: začínají jako mladí dospělí
-        let first = ud.object(forKey: "firstRun") as? Double ?? now
-        let b = min(first, now) - (3 + Double(i) * 0.7) * dayLen
-        ud.set(b, forKey: "born\(i)")
-        return b
+        cached("born\(i)") {
+            if let b = ud.object(forKey: "born\(i)") as? Double { return b }
+            // nový slot: mladý dospělý (ne podle data první instalace – to by se narodil rovnou starý)
+            let b = now - (3 + Double(i) * 0.7) * dayLen
+            ud.set(b, forKey: "born\(i)")
+            return b
+        }
     }
     static func gen(_ i: Int) -> Int { max(1, ud.integer(forKey: "gen\(i)")) }
     static func span(_ i: Int) -> Double {
@@ -27,9 +35,11 @@ import Cocoa
         let s = rnd(30, 42); ud.set(s, forKey: "span\(i)"); return s
     }
     static func mod(_ i: Int) -> Double { ud.double(forKey: "lifeMod\(i)") }
-    static func addMod(_ i: Int, _ v: Double) { ud.set(max(-12, min(8, mod(i) + v)), forKey: "lifeMod\(i)") }
+    static func addMod(_ i: Int, _ v: Double) { ud.set(max(-12, min(8, mod(i) + v)), forKey: "lifeMod\(i)"); memo = [:] }
+    /// bonus za sérii dní: jednou získaný se neztratí (přerušená série nesmí zabíjet)
+    static func streakBonus(_ i: Int) -> Double { ud.double(forKey: "streakBonus\(i)") }
     /// délka života včetně péče a série dní
-    static func effSpan(_ i: Int) -> Double { span(i) + mod(i) + min(6, Double(streak) * 0.2) }
+    static func effSpan(_ i: Int) -> Double { cached("eff\(i)") { span(i) + mod(i) + streakBonus(i) } }
     static func age(_ i: Int) -> Double { max(0, (now - born(i)) / dayLen) }
     static func rebirthAt(_ i: Int) -> Double? { ud.object(forKey: "rebirthAt\(i)") as? Double }
     static func alive(_ i: Int) -> Bool { rebirthAt(i) == nil }
@@ -85,13 +95,18 @@ import Cocoa
         let m = ud.integer(forKey: "activeToday") + 1
         ud.set(m, forKey: "activeToday")
         guard m >= 10, ud.string(forKey: "streakDay") != today else { return }
-        let yesterday = dayKey(now - 86400)
-        ud.set(ud.string(forKey: "streakDay") == yesterday ? streak + 1 : 1, forKey: "streak")
+        ud.set(ud.string(forKey: "streakDay") == yesterdayKey ? streak + 1 : 1, forKey: "streak")
         ud.set(today, forKey: "streakDay")
+        for i in 0..<2 { ud.set(max(streakBonus(i), min(6, Double(streak) * 0.2)), forKey: "streakBonus\(i)") }
+        memo = [:]
+    }
+    /// včera podle kalendáře (ne now-24 h: při změně času by vyšel předevčírem)
+    static var yesterdayKey: String {
+        dayKey((Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date(timeIntervalSinceNow: -86400)).timeIntervalSince1970)
     }
     static var streakAlive: Bool {
         let d = ud.string(forKey: "streakDay")
-        return d == dayKey(now) || d == dayKey(now - 86400)
+        return d == dayKey(now) || d == yesterdayKey
     }
 
     // MARK: nora roste s prací
@@ -157,6 +172,12 @@ final class GraveView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseUp(with e: NSEvent) { grave?.clicked() }
     override func draw(_ r: NSRect) { grave?.draw() }
+    /// kliknout jde jen na kámen, zbytek panelu propouští myš do oken pod ním
+    override func hitTest(_ p: NSPoint) -> NSView? {
+        if E.clickThrough { return nil }
+        let q = convert(p, from: superview)
+        return NSRect(x: (Grave.w - 40) / 2, y: 0, width: 40, height: 48).contains(q) ? self : nil
+    }
 }
 
 @MainActor final class Grave {
@@ -206,6 +227,11 @@ final class GraveView: NSView {
         let sig = Int(ghostT * 20)
         if sig != lastSig { lastSig = sig; view.needsDisplay = true }
         if !E.hidden && !panel.isVisible { panel.orderFrontRegardless() }
+        // průhledná část panelu nesmí blokovat kliky (hitTest nestačí: okno samo chytá myš)
+        let m = NSEvent.mouseLocation
+        let stone = NSRect(x: fr.minX + (Grave.w - 40) / 2, y: fr.minY, width: 40, height: 48)
+        let ign = E.clickThrough || !stone.contains(m)
+        if panel.ignoresMouseEvents != ign { panel.ignoresMouseEvents = ign }
     }
 
     func draw() {
@@ -256,8 +282,15 @@ extension Engine {
         Life.graves = Life.graves.filter { ($0["until"] as? Double ?? 0) > Life.now }
         // jak dlouho jsme byli pryč
         let ud = UserDefaults.standard
+        for i in 0..<2 { _ = Life.born(i) }
         if let last = ud.object(forKey: "lastSeen") as? Double {
             let hours = (Life.now - last) / 3600
+            // dlouho zavřená appka (dovolená): stárnou nanejvýš 3 dny, ať po návratu nenajdeš dva hroby
+            let away = Life.now - last, cap = 3 * Life.dayLen
+            if away > cap {
+                for i in 0..<2 where Life.alive(i) { ud.set(Life.born(i) + (away - cap), forKey: "born\(i)") }
+                Life.memo = [:]
+            }
             if hours > 2 {
                 for p in adults {
                     p.hunger = min(0.95, p.hunger + min(0.6, hours * 0.05))
@@ -340,10 +373,14 @@ extension Engine {
         ud.set(birth, forKey: "born\(i)")
         ud.set(rnd(30, 42), forKey: "span\(i)")
         ud.removeObject(forKey: "lifeMod\(i)")
+        ud.removeObject(forKey: "streakBonus\(i)")
+        Life.memo = [:]
         ud.removeObject(forKey: "stats\(i)")
         ud.removeObject(forKey: "needs\(i)")
         if let idx = pets.firstIndex(where: { $0 === p }) { pets.remove(at: idx) }
         p.destroy()
+        // mládě se přidá k druhému rodiči
+        for b in pets where b.isBaby && b.parent === p { b.parent = adults.first }
         // pozůstalý
         for o in adults where o.phys == .surface {
             o.goal = nil; o.oneShot = nil

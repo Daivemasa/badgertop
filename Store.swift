@@ -29,8 +29,9 @@ enum Store {
 }
 
 @MainActor enum Supporter {
+    static let envSupporter = ProcessInfo.processInfo.environment["ZV_SUPPORTER"] != nil
     static var unlocked: Bool {
-        UserDefaults.standard.bool(forKey: "supporter") || ProcessInfo.processInfo.environment["ZV_SUPPORTER"] != nil
+        UserDefaults.standard.bool(forKey: "supporter") || envSupporter
     }
     static var paid: Bool { UserDefaults.standard.bool(forKey: "supporter") }
 
@@ -320,6 +321,11 @@ Everything else is and stays free.
         guard !repo.isEmpty, !busy else { return }
         let ud = UserDefaults.standard
         let now = Date().timeIntervalSince1970
+        // už víme o nové verzi, jen ji zatím neměl kdo donést: zkusit znovu bez dotazu na GitHub
+        if let tag = ud.string(forKey: "updPending"), let page = ud.string(forKey: "updPendingURL"), let link = URL(string: page) {
+            if !newer(tag, than: current) || ud.string(forKey: "updAnnounced") == tag { ud.removeObject(forKey: "updPending") }
+            else if announce(tag, link) { ud.set(tag, forKey: "updAnnounced"); ud.removeObject(forKey: "updPending") }
+        }
         guard now - ud.double(forKey: "updChecked") > 86400 else { return }
         guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { return }
         busy = true
@@ -337,7 +343,8 @@ Everything else is and stays free.
                 busy = false
                 guard !tag.isEmpty, newer(tag, than: current), ud.string(forKey: "updAnnounced") != tag,
                       let link = URL(string: page) else { return }
-                if announce(tag, link) { ud.set(tag, forKey: "updAnnounced") } else { ud.set(0, forKey: "updChecked") }
+                if announce(tag, link) { ud.set(tag, forKey: "updAnnounced") }
+                else { ud.set(tag, forKey: "updPending"); ud.set(page, forKey: "updPendingURL") }
             } }
         }.resume()
     }

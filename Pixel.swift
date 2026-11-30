@@ -236,13 +236,13 @@ enum Badger {
         }
     }
 
-    static func image(_ a: Anim, _ f: Int, blink: Bool, skin: Int = 0) -> CGImage {
+    static func image(_ a: Anim, _ f: Int, blink: Bool, skin: Int = 0, hat: Bool = false) -> CGImage {
         let frame = f % frames(a)
-        let key = "\(a.rawValue)-\(frame)-\(blink)-\(skin)"
+        let key = "\(a.rawValue)-\(frame)-\(blink)-\(skin)-\(hat)"
         if let c = cache[key] { return c }
         var p = pose(a, frame)
         if blink && p.eye == 0 { p.eye = 1 }
-        let img = render(p, skin: skin)
+        let img = render(p, skin: skin, hat: hat)
         cache[key] = img
         return img
     }
@@ -451,7 +451,7 @@ enum Badger {
         return p
     }
 
-    static func render(_ p: QPose, skin: Int = 0) -> CGImage {
+    static func render(_ p: QPose, skin: Int = 0, hat: Bool = false) -> CGImage {
         var cv = Canvas(W, H)
         func limb(_ i: Int, _ col: Pal) {
             guard i < p.legs.count else { return }
@@ -488,6 +488,28 @@ enum Badger {
         if p.tailFront { cv.line(p.tail, 2.2, .O); cv.line(p.tail, 1.25, .S) }
         // ucho
         cv.disc(p.ear, 1.9, .O); cv.disc(p.ear, 0.9, .s)
+        // vánoční čepice (prosinec)
+        if hat {
+            let up: CGFloat = p.upside ? -1 : 1
+            func hp(_ x: CGFloat, _ y: CGFloat) -> CGPoint { p.head + p.hloc(P(x, y * up)) }
+            let bl = hp(-3.4, 2.3), br = hp(2.6, 2.7), mid = hp(-0.6, 8.2), tip = hp(-4.2, 7.6)
+            func tri(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ grow: CGFloat, _ col: Pal) {
+                let xs = [a.x, b.x, c.x], ys = [a.y, b.y, c.y]
+                for y in Int(floor(ys.min()! - grow - 1))...Int(ceil(ys.max()! + grow + 1)) {
+                    for x in Int(floor(xs.min()! - grow - 1))...Int(ceil(xs.max()! + grow + 1)) {
+                        let q = P(CGFloat(x) + 0.5, CGFloat(y) + 0.5)
+                        func side(_ u: CGPoint, _ v: CGPoint) -> CGFloat { (v.x - u.x) * (q.y - u.y) - (v.y - u.y) * (q.x - u.x) }
+                        let d1 = side(a, b), d2 = side(b, c), d3 = side(c, a)
+                        let inside = (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0)
+                        if inside || polyDist(q, [a, b, c, a]) <= grow { cv.put(x, y, col) }
+                    }
+                }
+            }
+            tri(bl, br, mid, 0.9, .O); cv.line([mid, tip], 1.9, .O)
+            tri(bl, br, mid, 0, .R); cv.line([mid, tip], 0.95, .R)
+            cv.line([bl, br], 1.5, .O); cv.line([bl, br], 0.75, .L)
+            cv.disc(tip, 1.7, .O); cv.disc(tip, 0.9, .L)
+        }
         // oko
         let e = p.head + p.hloc(P(1.3, p.upside ? 0.6 : -0.1))
         let ex = Int(floor(e.x)), ey = Int(floor(e.y))
