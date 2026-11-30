@@ -40,6 +40,7 @@ struct Scr {
     let frame: CGRect
     let visible: CGRect
     let menuBottom: CGFloat
+    var id: UInt32 = 0
     var hasMenu: Bool { menuBottom < frame.maxY - 1 }
 }
 enum Host: Equatable { case window(Int), screen(Int), dock, menubar(Int), prop(Int) }
@@ -81,7 +82,8 @@ func edgeOf(_ r: CGRect, inner: Bool, _ e: Int) -> Edge {
         scrs = screens.map { s in
             let f = s.frame, vf = s.visibleFrame
             let mb = vf.maxY < f.maxY - 1 ? vf.maxY : f.maxY
-            return Scr(frame: f, visible: vf, menuBottom: mb)
+            let sid = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+            return Scr(frame: f, visible: vf, menuBottom: mb, id: sid)
         }
         if scrs.isEmpty { scrs = [Scr(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875), menuBottom: 875)] }
     }
@@ -787,6 +789,8 @@ final class PetView: NSView {
     var navPlan: (x: CGFloat, ladder: Int, left: Bool)?
     var badWin: [Int: Double] = [:]
     var stuckS: [(p: CGPoint, t: Double, moving: Bool)] = []
+    var landLog: [Double] = []
+    var lastGrab = -1
     var stuckSampleT: Double = 0
     /// běhá na pár centimetrech tam a zpátky → otočit se a jinudy
     func stuckCheck() -> Bool {
@@ -1913,8 +1917,10 @@ final class PetView: NSView {
         for left in [true, false] {
             let sx = left ? w.rect.minX - 2 : w.rect.maxX + 2
             guard sx > e.start.x + 6 && sx < e.start.x + e.len - 6 else { continue }
-            let probe = P(left ? w.rect.minX - 5 : w.rect.maxX + 5, max(pos.y, w.rect.minY) + 24)
-            if W.covered(probe, frontOf: w.z) || !W.onScreen(probe) { continue }
+            // tam, kde se chytí (+4), i kus výš: zakryté místo = hned by spadl a zkoušel to znovu
+            let px = left ? w.rect.minX - 9 : w.rect.maxX + 9
+            let y0 = max(pos.y, w.rect.minY)
+            if [6, 24, 48].contains(where: { o in let pr = P(px, min(y0 + o, w.rect.maxY - 2)); return W.covered(pr, frontOf: w.z) || !W.onScreen(pr) }) { continue }
             let dd = abs(sx - pos.x)
             if dd < bd { bd = dd; best = left }
         }
@@ -1923,6 +1929,7 @@ final class PetView: NSView {
 
     func grab(_ w: Win, left: Bool) {
         ev("grab \(w.id) left:\(left)")
+        lastGrab = w.id
         host = .window(w.id)
         if left { edge = 3; d = clamp(pos.y - w.rect.minY + 4, 0, w.rect.height); setDir(1, force: true) }
         else { edge = 1; d = clamp(w.rect.maxY - pos.y - 4, 0, w.rect.height); setDir(-1, force: true) }
@@ -2024,6 +2031,16 @@ final class PetView: NSView {
     func land(_ h: Host, _ y: CGFloat) {
         guard let g = W.geom(h) else { return }
         if E.debug { print("EV", name, "land", h, Int(pos.x), Int(y)); fflush(stdout) }
+        // chytit se → spadnout → chytit se… dokola: cíl i to okno na chvíli vzdát
+        landLog.append(E.now); landLog.removeAll { E.now - $0 > 8 }
+        if landLog.count >= 6 {
+            landLog = []
+            ev("landing loop -> give up")
+            if lastGrab >= 0 { badWin[lastGrab] = E.now + 60 }
+            if let gw = goalWindow { badWin[gw] = E.now + 60 }
+            if goal != nil { endGoal() }
+            navCD = 12; navPlan = nil
+        }
         host = h; edge = 0
         let e = edgeOf(g.rect, inner: g.inner, 0)
         d = clamp(pos.x - e.start.x, 0, e.len)
@@ -3565,6 +3582,8 @@ final class PropView: NSView {
         E.start()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let wc = NSWorkspace.shared.notificationCenter
+        wc.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        wc.addObserver(self, selector: #selector(didWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
         wc.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         wc.addObserver(self, selector: #selector(appsChanged), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         wc.addObserver(self, selector: #selector(appsChanged), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
@@ -3572,7 +3591,17 @@ final class PropView: NSView {
 
     func applicationWillTerminate(_ n: Notification) { E.pets.forEach { $0.saveNeeds() }; UserDefaults.standard.set(Life.now, forKey: "lastSeen") }
 
-    @objc func screensChanged() { W.refreshScreens(); W.refreshDock(); E.home.clampX(); E.winT = 0; E.petScale = Engine.autoScale() }
+    @objc func screensChanged() {
+        let old = W.scrs
+        W.refreshScreens(); W.refreshWindows(); W.refreshDock()
+        E.screensMoved(from: old)
+        E.winT = 0; E.petScale = Engine.autoScale()
+        // Dock a okna se po změně monitorů přeskládají až za chvíli
+        for t in [1.0, 3.0, 6.0] {
+            E.later(t) { W.refreshScreens(); W.refreshWindows(); W.refreshDock(); E.screensMoved(from: W.scrs) }
+        }
+    }
+    @objc func didWake() { E.dockT = min(E.dockT, 1); E.winT = 0; E.later(1.5) { E.screensMoved(from: W.scrs) } }
     @objc func appActivated() { E.winT = min(E.winT, 0.08) }
     @objc func appsChanged() { E.dockT = min(E.dockT, 1); E.winT = min(E.winT, 0.3) }
 
@@ -3736,4 +3765,83 @@ MainActor.assumeIsolated {
     app.delegate = appDelegate
     app.setActivationPolicy(.accessory)
     app.run()
+}
+
+
+// MARK: změna monitorů (odpojení, zavření víka, probuzení)
+
+extension Engine {
+    /// Obrazovky se přečíslovaly / posunuly: hosty .screen(i) přemapovat podle ID displeje,
+    /// kdo zůstal mimo obrazovku nebo na zmizelém monitoru, toho tiše postavit na zem u nory.
+    func screensMoved(from old: [Scr]) {
+        func newIndex(_ i: Int) -> Int? {
+            guard i >= 0, i < old.count else { return nil }
+            if let j = W.scrs.firstIndex(where: { $0.id != 0 && $0.id == old[i].id }) { return j }
+            // stejné ID neznáme: stejný rám
+            return W.scrs.firstIndex(where: { $0.frame == old[i].frame })
+        }
+        func shift(_ p: CGPoint) -> CGPoint {
+            guard let oi = old.firstIndex(where: { $0.frame.insetBy(dx: -2, dy: -2).contains(p) }), let ni = newIndex(oi) else { return p }
+            let o = old[oi].frame.origin, n = W.scrs[ni].frame.origin
+            return p + P(n.x - o.x, n.y - o.y)
+        }
+        func fix(_ h: Host) -> Host? {
+            switch h {
+            case .screen(let i): return newIndex(i).map { .screen($0) }
+            case .menubar(let i): return newIndex(i).flatMap { W.scrs[$0].hasMenu ? .menubar($0) : nil }
+            default: return h
+            }
+        }
+        // nora
+        if let ni = newIndex(home.si) {
+            let o = old[home.si].frame.minX, n = W.scrs[ni].frame.minX
+            home.si = ni; home.x += n - o
+        } else if home.si >= W.scrs.count || !W.scrs[home.si].frame.insetBy(dx: -2, dy: 0).contains(P(home.x, W.scrs[home.si].frame.midY)) {
+            home.resetCorner()
+        }
+        home.clampX(); home.save()
+        // stavby stojí na starých souřadnicích: spadnou a postaví se znovu
+        if old.map(\.frame) != W.scrs.map(\.frame) { for pr in props.values { pr.collapse(quiet: true) } }
+        for p in pets where !p.dead { p.afterScreensMoved(fix(p.host), shift: shift) }
+        for it in items where !it.dead && it.carrier == nil {
+            if let nh = fix(it.host) { it.host = nh } else { it.phys = .air }
+            if it.phys == .air { it.pos = shift(it.pos) }
+            if !W.onScreen(it.pos) {
+                let si = min(home.si, W.scrs.count - 1), f = W.scrs[si].frame
+                it.pos = P(clamp(home.x + rndf(-150, 150), f.minX + 30, f.maxX - 30), f.maxY - 80)
+                it.vel = .zero; it.phys = .air
+            }
+        }
+    }
+}
+
+extension Pet {
+    func afterScreensMoved(_ nh: Host?, shift: (CGPoint) -> CGPoint) {
+        if phys == .home || phys == .dragged || tunnelStage != 0 { return }
+        leap = nil; cornerAnim = nil; navPlan = nil; landLog = []; stuckS = []
+        if phys == .air {
+            pos = shift(pos)
+            if !W.onScreen(pos) { dropToFloor() }
+            return
+        }
+        guard let h = nh else { dropToFloor(); return }
+        host = h
+        if case .prop = host { fall(); pos = shift(pos); if !W.onScreen(pos) { dropToFloor() }; return }
+        if !resolve() || !W.onScreen(pos) { dropToFloor() }
+    }
+
+    /// tiše na zem vedle nory (žádný pád z výšky, žádné „au“)
+    func dropToFloor() {
+        let si = min(E.home.si, W.scrs.count - 1)
+        let f = W.scrs[si].frame
+        if goal != nil { endGoal() }
+        ev("rescue -> floor")
+        host = .screen(si); edge = 0; phys = .surface; vel = .zero
+        pos = P(clamp(E.home.x + rndf(-160, 160), f.minX + 50, f.maxX - 50), W.floorY(si))
+        d = pos.x - f.minX
+        resolve(); updateFace()
+        act = .idle; actT = rnd(0.5, 1.5); navCD = 3
+        dispC = body
+        if chance(0.5) { showEmote(.question, 1.6) }
+    }
 }
