@@ -109,6 +109,16 @@
   .gallery img { width: 100%; display: block; border: 4px solid var(--line); border-radius: 4px; }
   .gallery figcaption { font-size: 14px; color: var(--sub); margin-top: 8px; }
 
+  .videos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; align-items: start; }
+  .video-card { margin: 0; min-width: 0; }
+  .video-card video { display: block; width: 100%; max-height: 680px; aspect-ratio: 9 / 16; object-fit: contain; background: #1d1b23; border: 4px solid var(--line); border-radius: 8px; }
+  .video-card figcaption { margin-top: 14px; }
+  .video-card h3 { font-size: 19px; margin: 0 0 5px; }
+  .video-card p { color: var(--sub); font-size: 14px; margin: 0 0 8px; }
+  .video-card a { font-size: 14px; }
+  .video-transcript { font-size: 14px; }
+  .video-transcript summary { font-size: 14px; }
+
   /* funkce */
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
   .card { background: var(--card); border: 3px solid var(--line); padding: 20px; box-shadow: 6px 6px 0 var(--honey); }
@@ -163,7 +173,7 @@
 
   @media (max-width: 760px) {
     .grid { grid-template-columns: 1fr 1fr; }
-    .plans, .gallery { grid-template-columns: 1fr; }
+    .plans, .gallery, .videos { grid-template-columns: 1fr; }
     nav a:not(.dl) { display: none; }
   }
   @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
@@ -176,6 +186,7 @@
   <div class="top">
     <a class="brand" href="#"><img src="images/icon.png" alt="">Badgertop</a>
     <nav>
+      <a href="#videos">Videos</a>
       <a href="#features">Features</a>
       <a href="#pricing">Support</a>
       <a href="#install">Install</a>
@@ -196,6 +207,41 @@
     <div class="meta">Free · macOS 13+ · Apple Silicon &amp; Intel · 1.5 MB</div>
     <img class="shot" src="images/hero.png" alt="Badgers climbing windows, a ladder, the burrow and the Dock on a Mac desktop">
   </div>
+
+  <section class="alt" id="videos" aria-labelledby="videos-title">
+    <div class="wrap">
+      <h2 id="videos-title">Zero productivity. On video.</h2>
+      <p class="lead">Two short clips. One very questionable pair of coworkers.</p>
+      <div class="videos">
+        <figure class="video-card">
+          <video controls playsinline preload="none" poster="images/chaos-cover.png" aria-label="Badgertop: two honey badgers cause chaos, 24 seconds">
+            <source src="videos/badgertop-chaos-24s-en.mp4" type="video/mp4">
+            <track kind="captions" src="videos/chaos-en.vtt" srclang="en" label="English">
+            <a href="videos/badgertop-chaos-24s-en.mp4">Watch the honey badger comedy clip</a>.
+          </video>
+          <figcaption>
+            <h3>One quiet minute? Absolutely not.</h3>
+            <p>Running, climbing, a pointless ladder and a well-earned nap. A short skit animated with the app's original pixel sprites.</p>
+            <a href="videos/badgertop-chaos-24s-en.mp4" download>Download MP4 · 24 seconds</a>
+            <details class="video-transcript"><summary>Read the dialogue</summary><p>“Work? Weird hobby.” “We're helping.” “This is our office now.” “No rent. No regrets.” “We could just walk around.” “That's not the point.” “We've earned this.” “We did nothing.” “Exactly. Exhausting.” “Found a shortcut.” “To doing even less.” “Me: did we finish the task?” “Emotionally, yes.”</p></details>
+          </figcaption>
+        </figure>
+        <figure class="video-card">
+          <video controls playsinline preload="none" poster="images/intro-cover.png" aria-label="Badgertop introduction, 18 seconds">
+            <source src="videos/badgertop-intro-18s-en.mp4" type="video/mp4">
+            <track kind="captions" src="videos/intro-en.vtt" srclang="en" label="English">
+            <a href="videos/badgertop-intro-18s-en.mp4">Watch the Badgertop introduction</a>.
+          </video>
+          <figcaption>
+            <h3>Two honey badgers. Zero cares.</h3>
+            <p>The quick introduction: window climbing, ladder building and absolutely no help with your work. Includes real app screenshots.</p>
+            <a href="videos/badgertop-intro-18s-en.mp4" download>Download MP4 · 18 seconds</a>
+            <details class="video-transcript"><summary>Read the captions</summary><p>They do absolutely nothing useful. They climb your windows. Obviously. They build ladders. You lose focus. They won't help. They'll just annoy you. Two honey badgers. Zero cares. Get Badgertop free. macOS 13+, Apple Silicon and Intel; optional supporter extras available.</p></details>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
 
   <section class="alt">
     <div class="wrap why">
