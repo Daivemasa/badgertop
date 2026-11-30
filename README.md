@@ -18,6 +18,20 @@ bring you reminder notes, eat whatever grows on your desktop, grow old – and t
 **Just for calm.** Badgertop is a little something for long days at the computer – a small distraction when you need one.
 They won't create anything for you, they won't cook your dinner. They'll just be there with you – and hopefully you'll be glad they are.
 
+## Watch the badgers
+
+**[One quiet minute? Absolutely not. · 24 seconds](https://daivemasa.github.io/badgertop/#videos)**
+
+<a href="https://daivemasa.github.io/badgertop/videos/badgertop-chaos-24s-en.mp4"><img src="docs/images/chaos-cover.png" width="320" alt="Watch two honey badgers cause chaos"></a>
+
+An animated skit using the app's original pixel sprites: running, climbing, a pointless ladder, honey and a nap. No desktop recording.
+
+**[Two honey badgers. Zero cares. · 18 seconds](https://daivemasa.github.io/badgertop/videos/badgertop-intro-18s-en.mp4)**
+
+<a href="https://daivemasa.github.io/badgertop/videos/badgertop-intro-18s-en.mp4"><img src="docs/images/intro-cover.png" width="320" alt="Watch the Badgertop introduction"></a>
+
+The short introduction, including real app screenshots. [Watch both videos with controls and captions on the website](https://daivemasa.github.io/badgertop/#videos).
+
 <p align="center"><img src="docs/images/features.png" alt="17 fur colors, the life cycle from cub to senior, and a burrow that grows"></p>
 
 ## Free
